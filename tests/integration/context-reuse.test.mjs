@@ -12,10 +12,12 @@ import test from "node:test";
 import { setupReviewRun } from "../helpers/run-env.mjs";
 
 function pushEmptyCommit(dir, message) {
-  // The image has no global git identity, and a test that commits must not depend on one.
+  // The image has no global git identity, and a test that commits must not depend on one. Signing is
+  // switched off for the same reason seen from the other side: a developer machine whose global config
+  // sets commit.gpgsign would otherwise stop the suite on a pinentry window for a key the test does not need.
   execFileSync(
     "git",
-    ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-C", dir, "commit", "--allow-empty", "-m", message],
+    ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-C", dir, "commit", "--allow-empty", "-m", message],
     { stdio: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
   );
   return execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
