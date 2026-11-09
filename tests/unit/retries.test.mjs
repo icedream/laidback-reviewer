@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { openStore } from "../../src/proposal/store.mjs";
 import { backoffMs, clearFailure, failureNote, failurePlan, recordFailure } from "../../src/proposal/retries.mjs";
+import { ModelUnavailableError } from "../../src/agent/runtime.mjs";
 import { baseConfig } from "../helpers/run-env.mjs";
 
 const cfg = { reviews: { maxAttemptsPerHead: 4, retryBaseMs: 60_000, retryMaxMs: 3_600_000 } };
@@ -124,4 +125,27 @@ test("a failure says what happened and what comes next", () => {
 
   const parked = failureNote({ cfg, candidate, error: new Error("golangci-lint could not be installed"), plan: { attempts: 3, parked: true, nextTryAt: "2026-10-23T14:20:00.000Z" } });
   assert.match(parked, /parked after 3 attempts/);
+});
+
+test("a model id nothing can serve parks the head at once", () => {
+  const store = openStore(":memory:");
+  const logged = [];
+  try {
+    const error = new ModelUnavailableError("model strata/qwen3.8-flash-next-ud31 is not available.\n  strata offers: qwen3.8-flash-next-iq3_s");
+    const plan = recordFailure({ cfg, store, key, error, log: (line) => logged.push(line) });
+
+    assert.equal(plan.parked, true, "one attempt, not four: retrying does not edit models.json");
+    assert.equal(plan.misconfigured, true);
+    assert.equal(failurePlan({ cfg, row: store.getFailure(key) }).parked, true);
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], /^parked example\/orders-svc#143/);
+
+    // Only the first line of the harness's three-line message belongs in a channel note.
+    const note = failureNote({ cfg, candidate: { owner: "example", repo: "orders-svc", pr: 143, headSha: key.head_sha }, error, plan });
+    assert.match(note, /review failed: model strata\/qwen3\.8-flash-next-ud31 is not available\./);
+    assert.equal(note.includes("strata offers"), false);
+    assert.match(note, /configuration mistake rather than a bad moment/);
+  } finally {
+    store.close();
+  }
 });
