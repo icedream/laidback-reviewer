@@ -9,6 +9,7 @@
 
 import { SessionManager, SettingsManager, createAgentSessionFromServices, createAgentSessionServices } from "@earendil-works/pi-coding-agent";
 import { validateBannerSlot } from "../proposal/policy.mjs";
+import { modelUnavailable, ModelUnavailableError } from "./runtime.mjs";
 
 /** Asks only for the slots that actually need a rewrite, so a fixed footer is never offered. */
 const PROMPT = (slots, prRef, drafts = {}) => [
@@ -68,7 +69,7 @@ export async function rephraseBanner({ cfg, agentDir, cwd, prRef, slots, drafts 
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: true });
   const services = await createAgentSessionServices({ cwd, agentDir, settingsManager });
   const model = services.modelRuntime.getModel(cfg.agent.model.provider, cfg.agent.model.id);
-  if (!model) throw new Error(`model ${cfg.agent.model.provider}/${cfg.agent.model.id} is not available for banner rephrasing`);
+  if (!model) throw new ModelUnavailableError(modelUnavailable({ provider: cfg.agent.model.provider, modelId: cfg.agent.model.id, modelRuntime: services.modelRuntime, agentDir }));
 
   const { session } = await createAgentSessionFromServices({
     services,

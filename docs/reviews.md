@@ -42,6 +42,13 @@ and left alone until the state is cleared. Without that, one branch that does no
 minute poll interval is an endless loop that also keeps spending API calls. The startup summary prints
 parked heads.
 
+An `agent.model.id` pi cannot resolve is the exception: it is a line in a configuration file,
+so the first failure parks the head instead of spending all four attempts, and every other pull request in
+range parks the same way rather than queueing up behind the same mistake. The startup summary resolves the
+configured id once, the way a pass does, so the miss is on the first screen with the ids the provider does
+offer. It is a line, not an exit: an inference server that is offline or still loading makes the same id
+unresolvable, and deferring the head is the right answer to that.
+
 A busy inference endpoint is not treated as a failed run. Transient errors (refused connection,
 timeout, 429, 5xx) are retried on the *same session* up to `agent.model.busyRetries` times with
 `agent.model.busyBackoffMs` between attempts, and so is a turn that comes back with no review in it:

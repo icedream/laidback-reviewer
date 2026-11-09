@@ -9,10 +9,11 @@ import { createGithubClient } from "./github/client.mjs";
 import { describeScope } from "./github/scope.mjs";
 import { gateTransportFromConfig } from "./gate/transport.mjs";
 import { runLoop } from "./loop.mjs";
+import { checkAgentModel } from "./agent/runtime.mjs";
 import { createShutdown } from "./agent/shutdown.mjs";
 import { openStore } from "./proposal/store.mjs";
 
-function startupSummary({ cfg, store }) {
+function startupSummary({ cfg, store, model }) {
   const failures = store.listFailures().filter((row) => row.parked);
   const deferrals = store.activeDeferrals();
   console.log(
@@ -21,6 +22,9 @@ function startupSummary({ cfg, store }) {
       `  scope: ${describeScope(cfg.github)}`,
       `  trigger: ${cfg.trigger.mode}; provenance policy: ${cfg.trigger.policy}`,
       `  model: ${cfg.agent.model.provider}/${cfg.agent.model.id} (thinking ${cfg.agent.model.thinking}, ${cfg.agent.model.busyRetries} busy retries at ${cfg.agent.model.busyBackoffMs}ms, queue probe ${cfg.agent.model.probe})`,
+      // Worth its own lines because it is the one startup fact that decides whether any pass can run at all.
+      ...(model.available ? [] : model.message.split("\n").map((line, index) => `  ${index === 0 ? "\u26a0" : " "} ${line}`)),
+      ...(model.note ? [`  \u26a0 ${model.note}`] : []),
       `  agent: ${cfg.agent.name} from ${cfg.agent.agentDir}`,
       `  verdict policy: approve=${cfg.reviews.approve} request_changes=${cfg.reviews.requestChanges}`,
       `  posting: ${cfg.reviews.dryRun ? "DRY RUN, nothing is sent" : "live"}; gate: ${cfg.gate.channel} (before_review ${cfg.gate.beforeReview}, before_post ${cfg.gate.beforePost})`,
@@ -52,7 +56,12 @@ async function main() {
 
   const transport = gateTransportFromConfig({ cfg, store, log: (line) => console.log(`  ${line}`) });
 
-  startupSummary({ cfg, store });
+  // Asked before the summary so a wrong model id is on the first screen rather than in the fourth
+  // "review failed" of the first hour. Not fatal: an inference server that is offline or still loading
+  // makes an id unresolvable too, and the deferral path is the right answer to that.
+  const piAgentDir = process.env.PI_CODING_AGENT_DIR ?? ".pi/agent";
+  const model = await checkAgentModel({ cfg, agentDir: piAgentDir });
+  startupSummary({ cfg, store, model });
 
   const stop = { current: false };
   const shutdown = createShutdown();
@@ -66,7 +75,7 @@ async function main() {
   process.on("SIGINT", () => drain("SIGINT"));
   process.on("SIGTERM", () => drain("SIGTERM"));
 
-  await runLoop({ cfg, store, client, transport, stop, shutdown });
+  await runLoop({ cfg, store, client, transport, stop, shutdown, piAgentDir });
   store.close();
 }
 

@@ -36,17 +36,21 @@ export function failurePlan({ cfg, row, now = new Date() }) {
 export function recordFailure({ cfg, store, key, error, now = new Date(), log = () => {} }) {
   const existing = store.getFailure(key);
   const attempts = (existing?.attempts ?? 0) + 1;
-  const parked = attempts >= cfg.reviews.maxAttemptsPerHead ? 1 : 0;
+  // A model id nothing can serve is a line in a configuration file, not a bad moment: retrying it parks
+  // every pull request in range one attempt at a time, four times each, with the same answer.
+  const misconfigured = error?.name === "ModelUnavailableError";
+  const parked = misconfigured || attempts >= cfg.reviews.maxAttemptsPerHead ? 1 : 0;
   const wait = backoffMs({ cfg, attempts });
   const nextTryAt = new Date(now.getTime() + wait).toISOString();
   const message = String(error?.message ?? error).slice(0, 400);
 
   store.recordFailure({ ...key, attempts, last_error: message, next_try_at: nextTryAt, parked, now: now.toISOString() });
 
-  if (parked) log(`parked ${key.owner}/${key.repo}#${key.pr} at ${key.head_sha.slice(0, 8)} after ${attempts} attempts: ${message}`);
+  if (misconfigured) log(`parked ${key.owner}/${key.repo}#${key.pr} at ${key.head_sha.slice(0, 8)}: ${message}`);
+  else if (parked) log(`parked ${key.owner}/${key.repo}#${key.pr} at ${key.head_sha.slice(0, 8)} after ${attempts} attempts: ${message}`);
   else log(`run failed (${message}); retry in ${Math.round(wait / 1000)}s, attempt ${attempts + 1} of ${cfg.reviews.maxAttemptsPerHead}`);
 
-  return { attempts, parked: Boolean(parked), nextTryAt, waitMs: wait };
+  return { attempts, parked: Boolean(parked), misconfigured, nextTryAt, waitMs: wait };
 }
 
 /** A head that produced a review is no longer failing. */
@@ -59,9 +63,11 @@ export function clearFailure({ store, key }) {
  * The operator should not have to read the log to learn a review died.
  */
 export function failureNote({ cfg, candidate, error, plan }) {
-  const reason = String(error?.message ?? error).slice(0, 200);
-  const next = plan.parked
-    ? `parked after ${plan.attempts} attempts, nothing more will run for this head`
-    : `attempt ${plan.attempts + 1} of ${cfg.reviews.maxAttemptsPerHead} at ${plan.nextTryAt.slice(11, 16)}`;
+  const reason = String(error?.message ?? error).split("\n")[0].slice(0, 200);
+  const next = plan.misconfigured
+    ? "this is a configuration mistake rather than a bad moment, so the head is parked and nothing more runs for it"
+    : plan.parked
+      ? `parked after ${plan.attempts} attempts, nothing more will run for this head`
+      : `attempt ${plan.attempts + 1} of ${cfg.reviews.maxAttemptsPerHead} at ${plan.nextTryAt.slice(11, 16)}`;
   return `⚠ ${candidate.htmlUrl ?? `${candidate.owner}/${candidate.repo}#${candidate.pr}`} head ${String(candidate.headSha ?? "").slice(0, 8)}: review failed: ${reason}. ${next}.`;
 }
