@@ -198,6 +198,32 @@ test("a real list, a task list, and a numbered line in a code fence are left alo
   assert.equal(bullet.body, "LGTM.\n\none point, wrapped onto a second line\nwith its continuation indented under the text");
 });
 
+test("a suggestion repeating context above its anchor widens the anchor instead of duplicating it", () => {
+  const auth = [{
+    filename: "api/auth.go",
+    status: "added",
+    patch: "@@ -0,0 +1,4 @@\n+type AuthConfigResponse struct {\n+\t// The name of the default issuer, if configured.\n+\tDefaultIssuer string `json:\"default_issuer,omitempty\"`\n+}",
+  }];
+  const composed = composeReview({
+    proposal: proposal({
+      comments: [{
+        path: "api/auth.go",
+        line: 4,
+        body: "no sample response body",
+        suggestion: "\t// The name of the default issuer, if configured.\n\tDefaultIssuer string `json:\"default_issuer,omitempty\"`\n}\n\nfunc (AuthConfigResponse) Example() any {\n\treturn nil\n}",
+      }],
+    }),
+    cfg: cfg(),
+    files: auth,
+    headSha: "abc",
+  });
+
+  const [comment] = composed.payload.comments;
+  assert.equal(comment.start_line, 2, "the anchor has to span what the fence re-emits");
+  assert.equal(comment.line, 4);
+  assert.match(composed.notes.join("\n"), /suggestion anchor: api\/auth\.go:4-4 repeats 2 line\(s\) above its anchor/);
+});
+
 test("an empty proposal is refused instead of posting a blank review", () => {
   assert.throws(() => composeReview({ proposal: { body: "", verdict: "comment", comments: [] }, cfg: cfg(), files, headSha: "abc" }), /empty/);
 });

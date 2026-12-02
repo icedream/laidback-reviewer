@@ -29,11 +29,11 @@ export function parsePatch(patch) {
     if (!current) continue;
     const marker = raw[0];
     if (marker === " ") {
-      current.lines.push({ type: "ctx", oldLine: oldLine++, newLine: newLine++ });
+      current.lines.push({ type: "ctx", text: raw.slice(1), oldLine: oldLine++, newLine: newLine++ });
     } else if (marker === "+") {
-      current.lines.push({ type: "add", newLine: newLine++ });
+      current.lines.push({ type: "add", text: raw.slice(1), newLine: newLine++ });
     } else if (marker === "-") {
-      current.lines.push({ type: "del", oldLine: oldLine++ });
+      current.lines.push({ type: "del", text: raw.slice(1), oldLine: oldLine++ });
     }
     // "\\ No newline at end of file" and anything else carry no line number.
   }
@@ -69,6 +69,17 @@ function findFile(files, path) {
   if (byPrevious) return byPrevious;
   const normalized = wanted.replace(/^\.\//, "");
   return files.find((f) => f.filename === normalized) ?? null;
+}
+
+/** Post-image text of every RIGHT-side line in one file's patch, keyed by new line number. */
+function rightSideTexts(patch) {
+  const texts = new Map();
+  for (const hunk of parsePatch(patch)) {
+    for (const line of hunk.lines) {
+      if (line.type !== "del") texts.set(line.newLine, line.text ?? "");
+    }
+  }
+  return texts;
 }
 
 function withinRun(runs, line) {
@@ -191,16 +202,18 @@ export function commentableLines(file) {
  * mentioned. A suggestion is only safe when it is at least as wide as its anchor, or when it matches
  * the changed lines of that anchor exactly.
  *
- * Returns { status: "ok" | "fitted" | "dropped", comment, note }. `comment` is a copy; the fence is
- * only appended for the first two.
+ * A block wide enough still has to start where the anchor starts: see alignEchoedContext.
+ *
+ * Returns { status: "ok" | "fitted" | "widened" | "dropped", comment, note }. `comment` is a copy and
+ * the fence is appended for every status but "dropped".
  */
 export function fitSuggestionAnchor({ comment, suggestion, files }) {
-  const span = (comment.start_line ?? comment.line) <= comment.line ? comment.line - (comment.start_line ?? comment.line) + 1 : 1;
+  const from = comment.start_line ?? comment.line;
+  const span = from <= comment.line ? comment.line - from + 1 : 1;
   const lines = String(suggestion ?? "").replace(/\s+$/, "").split("\n");
-  if (span <= lines.length) return { status: "ok", comment };
+  if (span <= lines.length) return alignEchoedContext({ comment, lines, files });
 
   const file = findFile(files, comment.path);
-  const from = comment.start_line ?? comment.line;
   const added = parsePatch(file?.patch ?? "")
     .flatMap((hunk) => hunk.lines)
     .filter((line) => line.type === "add" && line.newLine >= from && line.newLine <= comment.line)
@@ -223,4 +236,69 @@ export function fitSuggestionAnchor({ comment, suggestion, files }) {
     comment,
     note: `${comment.path}:${from}-${comment.line} spans ${span} lines, the ${lines.length}-line suggestion covers ${added.length} changed line(s) of them, so applying it would delete code the finding does not mention`,
   };
+}
+
+/**
+ * Line up a block that is at least as wide as its anchor.
+ *
+ * The block was meant for a wider range than it was anchored to whenever it opens or closes by
+ * repeating the lines beside that range: a struct field commented on its closing brace comes out
+ * declared twice, which is what a live review did to a Go type. Widen the anchor over the repeated
+ * lines, which re-emits them unchanged and is the whole of what the block asked for. That needs the
+ * wider range to be one commentable anchor; where it is not, the finding posts without the fence.
+ */
+function alignEchoedContext({ comment, lines, files }) {
+  const from = comment.start_line ?? comment.line;
+  const to = comment.line;
+  // anchorComment refuses a reversed range, so this only covers a hand-built comment.
+  const span = Math.max(1, to - from + 1);
+  const patch = findFile(files, comment.path)?.patch ?? "";
+  const texts = rightSideTexts(patch);
+
+  const room = lines.length - span;
+  const above = echoAbove(lines, from, texts, room);
+  const below = echoBelow(lines, to, texts, room - above);
+
+  const echoed = above + below;
+  if (!echoed) return { status: "ok", comment };
+
+  const where = above && below ? `${above} line(s) above and ${below} below` : `${echoed} line(s) ${above ? "above" : "below"}`;
+  const widened = { ...comment, start_line: from - above, line: to + below };
+  if (widened.start_line === widened.line) delete widened.start_line;
+  const runs = commentableRuns(patch);
+  const startRun = withinRun(runs, widened.start_line ?? widened.line);
+  const endRun = withinRun(runs, widened.line);
+  if (startRun && endRun && startRun.hunkIndex === endRun.hunkIndex) {
+    return {
+      status: "widened",
+      comment: widened,
+      note: `${comment.path}:${from}-${to} repeats ${where} its anchor, which applying the block would duplicate, widened to ${widened.start_line ?? widened.line}-${widened.line}`,
+    };
+  }
+
+  return {
+    status: "dropped",
+    comment,
+    note: `${comment.path}:${from}-${to} repeats ${where} its anchor, which applying the block would duplicate, and ${from - above}-${to + below} is not one commentable range`,
+  };
+}
+
+/**
+ * Longest prefix of the block that repeats the `count` lines straight above the anchor. A single line
+ * rarely matches on its own — a struct field block opens with the comment above the field — so the
+ * longest fit is taken, not the first.
+ */
+function echoAbove(lines, from, texts, room) {
+  for (let count = Math.min(room, from - 1); count >= 1; count -= 1) {
+    if (lines.slice(0, count).every((text, index) => texts.get(from - count + index) === text)) return count;
+  }
+  return 0;
+}
+
+/** Longest suffix of the block that repeats the `count` lines straight below the anchor. */
+function echoBelow(lines, to, texts, room) {
+  for (let count = room; count >= 1; count -= 1) {
+    if (lines.slice(lines.length - count).every((text, index) => texts.get(to + 1 + index) === text)) return count;
+  }
+  return 0;
 }

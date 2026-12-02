@@ -125,3 +125,91 @@ test("a suggestion wider than its anchor is an insertion, not a deletion", () =>
 
   assert.equal(result.status, "ok");
 });
+
+/**
+ * The other direction of the same mistake, from a live review of a Go type: the finding sat on a
+ * struct's closing brace, the fence started two lines higher, and applying it declared the field twice.
+ */
+const authFile = [{
+  filename: "api/auth.go",
+  status: "added",
+  patch: [
+    "@@ -0,0 +1,17 @@",
+    "+package api",
+    "+",
+    '+import "time"',
+    "+",
+    "+// AuthConfigResponse contains the public configuration for external issuers.",
+    "+type AuthConfigResponse struct {",
+    "+\t// The enabled external issuers.",
+    "+\t//",
+    "+\t//openapi:required",
+    '+\tIssuers []AuthIssuer `json:"issuers"`',
+    "+",
+    "+\t// The name of the default issuer, if configured.",
+    '+\tDefaultIssuer string `json:"default_issuer,omitempty"`',
+    "+}",
+    "+",
+    "+// AuthIssuer contains the public settings for an external issuer.",
+  ].join("\n"),
+}];
+
+test("a block repeating the lines above its anchor widens over them", () => {
+  const example = [
+    "\t// The name of the default issuer, if configured.",
+    "\tDefaultIssuer string `json:\"default_issuer,omitempty\"`",
+    "}",
+    "",
+    "// Example returns an example AuthConfigResponse for the OpenAPI spec.",
+    "func (AuthConfigResponse) Example() any {",
+    "\treturn AuthConfigResponse{}",
+    "}",
+  ].join("\n");
+  const result = fitSuggestionAnchor({ comment: { path: "api/auth.go", line: 14, body: "x" }, suggestion: example, files: authFile });
+
+  assert.equal(result.status, "widened");
+  assert.equal(result.comment.start_line, 12, "the anchor has to cover the two lines the block repeats");
+  assert.equal(result.comment.line, 14);
+  assert.match(result.note, /repeats 2 line\(s\) above its anchor, which applying the block would duplicate, widened to 12-14/);
+});
+
+test("a block starting at its anchor stays an insertion", () => {
+  const example = [
+    "}",
+    "",
+    "// Example returns an example AuthConfigResponse for the OpenAPI spec.",
+    "func (AuthConfigResponse) Example() any {",
+    "\treturn AuthConfigResponse{}",
+    "}",
+  ].join("\n");
+  const result = fitSuggestionAnchor({ comment: { path: "api/auth.go", line: 14, body: "x" }, suggestion: example, files: authFile });
+
+  assert.equal(result.status, "ok");
+  assert.equal(result.comment.start_line, undefined);
+  assert.equal(result.comment.line, 14);
+});
+
+test("a block repeating the lines below its anchor widens down", () => {
+  const widened = [
+    "\tIssuers []AuthIssuer `json:\"issuers\"`",
+    "\tScopes    []string   `json:\"scopes\"`",
+    "",
+    "\t// The name of the default issuer, if configured.",
+    "\tDefaultIssuer string `json:\"default_issuer,omitempty\"`",
+    "}",
+  ].join("\n");
+  const result = fitSuggestionAnchor({ comment: { path: "api/auth.go", line: 10, body: "x" }, suggestion: widened, files: authFile });
+
+  assert.equal(result.status, "widened");
+  assert.equal(result.comment.start_line, 10);
+  assert.equal(result.comment.line, 14, "the block runs through the struct to its closing brace");
+});
+
+test("an echo the anchor cannot be widened over is refused", () => {
+  // Two hunks: no single range covers the echo, and GitHub takes one range per hunk.
+  const split = [{ filename: "a.go", status: "modified", patch: "@@ -5,2 +5,2 @@\n one\n two\n@@ -7,3 +7,3 @@\n three\n-four\n+FOUR\n five" }];
+  const result = fitSuggestionAnchor({ comment: { path: "a.go", line: 9, body: "x" }, suggestion: "one\ntwo\nthree\nFOUR\nfive", files: split });
+
+  assert.equal(result.status, "dropped");
+  assert.match(result.note, /repeats 4 line\(s\) above its anchor.*is not one commentable range/s);
+});

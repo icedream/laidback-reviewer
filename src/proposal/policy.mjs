@@ -302,7 +302,7 @@ export function composeReview({ proposal, cfg, files, headSha, owner, repo, bann
         // finding never mentions, so the comment posts without it.
         notes.push(`dropped suggestion: ${fit.note}`);
       } else {
-        if (fit.status === "fitted") notes.push(`suggestion anchor: ${fit.note}`);
+        if (fit.status === "fitted" || fit.status === "widened") notes.push(`suggestion anchor: ${fit.note}`);
         // A suggestion block has to be the fenced last thing in the comment body.
         fit.comment.body = `${fit.comment.body.trim()}\n\n\`\`\`suggestion\n${proposed.suggestion}\n\`\`\``;
         anchored.push(fit.comment);
