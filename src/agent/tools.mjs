@@ -6,7 +6,7 @@
  * enforceable rather than advisory.
  */
 
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { nearDuplicate } from "../proposal/dedupe.mjs";
 import { LAB_ACTIONS } from "../lab/actions.mjs";
